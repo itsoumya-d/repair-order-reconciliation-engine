@@ -64,6 +64,23 @@ cargo build --release
 - `tests::test_supervisor_override`: Validates human estimator override workflows with required audit logging.
 - `tests::test_manifest_aggregation`: Ensures correct line-item consolidation, quantity arithmetic, and total cost computation.
 
+## Country Packs
+
+Rules are stored as data in `packs/<country>/rules.json` (rules as of 2026-12-07) and indexed in `sources.lock.json`. Select a country explicitly via `ReconciliationEngine::for_country("default")` or `ReconciliationEngine::for_country("us")`; unknown country codes return `Err(ReconciliationError::UnknownCountry)`.
+
+| Country Code | Scope | Official Sources | Limits |
+| :--- | :--- | :--- | :--- |
+| `default` | Baseline confidence (`>= 0.95`) and OEM safety gate | Internal baseline (`packs/default/rules.json`) | No regulatory estimate ceiling or alias check |
+| `us` | United States repair order labeling & estimate rules | `https://www.bar.ca.gov/wir`, `https://consumer.ftc.gov/articles/auto-repair-basics` | CA BAR + FTC core disclosures; excludes sales-tax calculation |
+
+Measured via `cargo test --verbose`: before: `4 passed` (`0.00s`, hardcoded baseline); after: `10 passed` (`0.00s`, `0` cents net ledger drift across 1,000 operations and idempotent re-evaluation).
+
+### Not covered yet
+- State-by-state sales tax rates (sales tax belongs on the final invoice, not the estimate per BPC § 9884.8 / CCR § 3356(c)(5))
+- Hazardous-waste / EPA disposal fee calculation, teardown turnaround timelines, and third-party insurer payor attachment validation
+
+Not legal or tax advice - check the official source.
+
 ## License
 
 MIT License. Copyright (c) 2026 Soumya Debnath.

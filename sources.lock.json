@@ -1,0 +1,21 @@
+{
+  "checked_on": "2026-12-07",
+  "sources": [
+    {
+      "id": "us-ca-bar-write-it-right",
+      "country": "us",
+      "authority": "California Bureau of Automotive Repair (BAR)",
+      "title": "Write It Right: Documentation and authorization requirements for automotive repair dealers",
+      "source_url": "https://www.bar.ca.gov/wir",
+      "checked_on": "2026-12-07"
+    },
+    {
+      "id": "us-ftc-auto-repair-basics",
+      "country": "us",
+      "authority": "Federal Trade Commission (FTC)",
+      "title": "Auto Repair Basics",
+      "source_url": "https://consumer.ftc.gov/articles/auto-repair-basics",
+      "checked_on": "2026-12-07"
+    }
+  ]
+}
