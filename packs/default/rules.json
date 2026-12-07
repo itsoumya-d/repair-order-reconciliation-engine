@@ -7,6 +7,7 @@
   "prohibited_crash_part_aliases": [],
   "enforce_estimate_ceiling": false,
   "include_sales_tax_on_estimate": false,
+  "require_part_condition_disclosure": false,
   "rules": [
     {
       "id": "default-auto-approve-threshold",

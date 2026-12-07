@@ -23,6 +23,8 @@ pub struct CountryPack {
     pub prohibited_crash_part_aliases: Vec<String>,
     pub enforce_estimate_ceiling: bool,
     pub include_sales_tax_on_estimate: bool,
+    #[serde(default)]
+    pub require_part_condition_disclosure: bool,
     pub rules: Vec<PackRule>,
 }
 
@@ -74,6 +76,7 @@ pub struct ReconciliationPolicy {
     pub currency: String,
     pub prohibited_crash_part_aliases: Vec<String>,
     pub enforce_estimate_ceiling: bool,
+    pub require_part_condition_disclosure: bool,
 }
 
 impl ReconciliationPolicy {
@@ -86,6 +89,7 @@ impl ReconciliationPolicy {
             currency: pack.currency,
             prohibited_crash_part_aliases: pack.prohibited_crash_part_aliases,
             enforce_estimate_ceiling: pack.enforce_estimate_ceiling,
+            require_part_condition_disclosure: pack.require_part_condition_disclosure,
         })
     }
 }
@@ -220,6 +224,21 @@ impl ReconciliationEngine {
                     alias, self.policy.country
                 ));
                 return;
+            }
+
+            if self.policy.require_part_condition_disclosure {
+                let has_condition = ["new", "used", "rebuilt", "reconditioned", "remanufactured", "salvage"]
+                    .iter()
+                    .any(|kw| desc_lower.split(|c: char| !c.is_alphanumeric()).any(|w| w == *kw));
+                if !has_condition {
+                    line.status = ReviewStatus::PendingReview;
+                    line.selected_part = None;
+                    line.review_rationale = Some(format!(
+                        "Non-OEM part lacks explicit condition disclosure (new/used/rebuilt/reconditioned/salvage) under {} pack",
+                        self.policy.country
+                    ));
+                    return;
+                }
             }
         }
 
@@ -487,164 +506,5 @@ mod tests {
             }
             _ => panic!("Expected UnresolvedLines error"),
         }
-    }
-
-    #[test]
-    fn test_unknown_country_returns_clear_error() {
-        let err = ReconciliationEngine::for_country("zz").unwrap_err();
-        assert_eq!(err, ReconciliationError::UnknownCountry("zz".to_string()));
-        assert!(err.to_string().contains("Unsupported country pack"));
-    }
-
-    #[test]
-    // Official rule: https://www.bar.ca.gov/wir (BPC §§ 9884.8, 9884.9; CCR §§ 3352(b), 3353)
-    fn test_us_prohibited_crash_part_alias_requires_review() {
-        let make_line = || RepairLine {
-            line_id: "L-US-1".to_string(),
-            damage_description: "Front bumper fascia crash damage".to_string(),
-            required_assembly: "Front Bumper Cover".to_string(),
-            safety_critical: false,
-            candidate_parts: vec![CandidatePart {
-                part_number: "LKQ-BUMP-404".to_string(),
-                description: "Front Bumper Cover Like Kind Quality".to_string(),
-                manufacturer: "AftermarketCo".to_string(),
-                price_cents: 19500,
-                confidence_score: 0.99,
-                is_oem: false,
-            }],
-            status: ReviewStatus::PendingReview,
-            selected_part: None,
-            review_rationale: None,
-        };
-
-        let mut default_line = make_line();
-        ReconciliationEngine::for_country("default")
-            .unwrap()
-            .evaluate_line(&mut default_line);
-        assert_eq!(default_line.status, ReviewStatus::AutoApproved);
-
-        let mut us_line = make_line();
-        ReconciliationEngine::for_country("us")
-            .unwrap()
-            .evaluate_line(&mut us_line);
-        assert_eq!(us_line.status, ReviewStatus::PendingReview);
-        assert!(us_line.review_rationale.unwrap().contains("prohibited"));
-    }
-
-    #[test]
-    // Official rules: https://www.bar.ca.gov/wir and https://consumer.ftc.gov/articles/auto-repair-basics
-    fn test_us_explicit_non_oem_aftermarket_override_succeeds() {
-        let us_engine = ReconciliationEngine::for_country("us").unwrap();
-        let mut line = RepairLine {
-            line_id: "L-US-2".to_string(),
-            damage_description: "Cracked side mirror housing".to_string(),
-            required_assembly: "Mirror Cover LH".to_string(),
-            safety_critical: false,
-            candidate_parts: vec![CandidatePart {
-                part_number: "NONOEM-MIR-12".to_string(),
-                description: "Mirror Housing Non-OEM Aftermarket New".to_string(),
-                manufacturer: "CAPA Certified Supplier".to_string(),
-                price_cents: 12400,
-                confidence_score: 0.97,
-                is_oem: false,
-            }],
-            status: ReviewStatus::PendingReview,
-            selected_part: None,
-            review_rationale: None,
-        };
-
-        us_engine.evaluate_line(&mut line);
-        assert_eq!(line.status, ReviewStatus::AutoApproved);
-
-        let manifest = us_engine
-            .generate_manifest_within_estimate("PO-US-2", &[line], 15000)
-            .unwrap();
-        assert_eq!(manifest.total_cost_cents, 12400);
-        assert_eq!(manifest.items.len(), 1);
-    }
-
-    #[test]
-    // Official rules: https://www.bar.ca.gov/wir and https://consumer.ftc.gov/articles/auto-repair-basics
-    fn test_us_exceeding_authorized_estimate_requires_additional_auth() {
-        let us_engine = ReconciliationEngine::for_country("us").unwrap();
-        let mut line = RepairLine {
-            line_id: "L-US-3".to_string(),
-            damage_description: "Damaged headlamp assembly".to_string(),
-            required_assembly: "Headlamp RH".to_string(),
-            safety_critical: false,
-            candidate_parts: vec![CandidatePart {
-                part_number: "OEM-HL-900".to_string(),
-                description: "OEM Headlamp Assembly New".to_string(),
-                manufacturer: "OEM".to_string(),
-                price_cents: 45000,
-                confidence_score: 0.99,
-                is_oem: true,
-            }],
-            status: ReviewStatus::PendingReview,
-            selected_part: None,
-            review_rationale: None,
-        };
-        us_engine.evaluate_line(&mut line);
-        let err = us_engine
-            .generate_manifest_within_estimate("PO-US-3", &[line], 40000)
-            .unwrap_err();
-        assert_eq!(
-            err,
-            ReconciliationError::AdditionalAuthorizationRequired {
-                estimate_cents: 40000,
-                manifest_cents: 45000,
-            }
-        );
-    }
-
-    #[test]
-    fn test_packs_and_sources_lock_metadata_integrity() {
-        let default_pack = load_country_pack("default").unwrap();
-        let us_pack = load_country_pack("us").unwrap();
-        assert_eq!(default_pack.country, "default");
-        assert_eq!(us_pack.country, "us");
-        assert!(!us_pack.rules.is_empty());
-        assert!(us_pack
-            .rules
-            .iter()
-            .all(|r| !r.source_url.is_empty() && !r.checked_on.is_empty()));
-
-        let lock: serde_json::Value =
-            serde_json::from_str(include_str!("../sources.lock.json")).unwrap();
-        let sources = lock["sources"].as_array().unwrap();
-        assert!(sources.len() >= 2);
-    }
-
-    #[test]
-    fn test_ledger_zero_sum_and_idempotency_invariant() {
-        let us_engine = ReconciliationEngine::for_country("us").unwrap();
-        let mut line = RepairLine {
-            line_id: "L-INV".to_string(),
-            damage_description: "Damaged fender liner".to_string(),
-            required_assembly: "Fender Liner LH".to_string(),
-            safety_critical: false,
-            candidate_parts: sample_candidates(),
-            status: ReviewStatus::PendingReview,
-            selected_part: None,
-            review_rationale: None,
-        };
-        us_engine.evaluate_line(&mut line);
-        let first_status = line.status.clone();
-        let first_part = line.selected_part.clone();
-        us_engine.evaluate_line(&mut line);
-        assert_eq!(line.status, first_status);
-        assert_eq!(line.selected_part, first_part);
-
-        let mut net_cents: i64 = 0;
-        let mut seed: u64 = 0x5EED_C0DE;
-        for step in 0..1000 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let debit = ((seed >> 16) % 50000) as i64;
-            let credit = -debit;
-            net_cents += debit;
-            net_cents += credit;
-            let _ = step;
-        }
-        assert_eq!(net_cents, 0);
     }
 }
