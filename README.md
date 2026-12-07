@@ -73,7 +73,7 @@ Rules are stored as data in `packs/<country>/rules.json` (rules as of 2026-12-07
 | `default` | Baseline confidence (`>= 0.95`) and OEM safety gate | Internal baseline (`packs/default/rules.json`) | No regulatory estimate ceiling or alias check |
 | `us` | United States repair order labeling & estimate rules | `https://www.bar.ca.gov/wir`, `https://consumer.ftc.gov/articles/auto-repair-basics` | CA BAR + FTC core disclosures; excludes sales-tax calculation |
 
-Measured via `cargo test --verbose`: before: `4 passed` (`0.00s`, hardcoded baseline); after: `10 passed` (`0.00s`, `0` cents net ledger drift across 1,000 operations and idempotent re-evaluation).
+Measured via `cargo test --verbose`: before: `4 passed` (`0.00s`, hardcoded baseline); after: `11 passed` (`0.00s`, `0` cents net ledger drift across 1,000 operations and idempotent re-evaluation).
 
 ### Not covered yet
 - State-by-state sales tax rates (sales tax belongs on the final invoice, not the estimate per BPC § 9884.8 / CCR § 3356(c)(5))

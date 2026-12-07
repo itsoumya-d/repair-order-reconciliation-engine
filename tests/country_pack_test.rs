@@ -1,6 +1,6 @@
 use repair_order_reconciliation_engine::{
-    load_country_pack, CandidatePart, ReconciliationEngine, ReconciliationError, RepairLine,
-    ReviewStatus,
+    load_country_pack, verify_us_pack_sources_locked, CandidatePart, ReconciliationEngine,
+    ReconciliationError, RepairLine, ReviewStatus,
 };
 
 fn build_line(id: &str, desc: &str, price_cents: u64, confidence: f64, is_oem: bool) -> RepairLine {
@@ -105,4 +105,10 @@ fn test_ledger_zero_sum_and_idempotency_invariant() {
         net_cents -= debit;
     }
     assert_eq!(net_cents, 0);
+}
+
+#[test]
+fn test_verify_us_pack_sources_locked() {
+    let locked_rule_count = verify_us_pack_sources_locked().unwrap();
+    assert_eq!(locked_rule_count, 4);
 }

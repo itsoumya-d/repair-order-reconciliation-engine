@@ -3,6 +3,28 @@ use serde_json::Value;
 
 const DEFAULT_PACK_JSON: &str = include_str!("../packs/default/rules.json");
 const US_PACK_JSON: &str = include_str!("../packs/us/rules.json");
+const SOURCES_LOCK_JSON: &str = include_str!("../sources.lock.json");
+
+pub fn verify_us_pack_sources_locked() -> Result<usize, ReconciliationError> {
+    let us_pack = load_country_pack("us")?;
+    let lock: Value = serde_json::from_str(SOURCES_LOCK_JSON)
+        .map_err(|err| ReconciliationError::InvalidPack(err.to_string()))?;
+    let locked_urls: Vec<&str> = lock["sources"]
+        .as_array()
+        .ok_or_else(|| ReconciliationError::InvalidPack("sources array missing".to_string()))?
+        .iter()
+        .filter_map(|s| s["source_url"].as_str())
+        .collect();
+    for rule in &us_pack.rules {
+        if !locked_urls.contains(&rule.source_url.as_str()) {
+            return Err(ReconciliationError::InvalidPack(format!(
+                "Unlocked rule source URL: {}",
+                rule.source_url
+            )));
+        }
+    }
+    Ok(us_pack.rules.len())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PackRule {

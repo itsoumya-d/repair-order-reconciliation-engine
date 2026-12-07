@@ -41,7 +41,7 @@
     },
     {
       "id": "us-ftc-part-classification",
-      "what_it_decides": "Written estimate discloses part condition classification and customer contact requirement before exceeding estimate",
+      "what_it_decides": "Written estimate discloses part condition classification (new, remanufactured/rebuilt/reconditioned, or salvage) and requires contact before exceeding estimate",
       "values": { "part_classifications": ["new", "remanufactured", "rebuilt", "reconditioned", "salvage"], "contact_before_exceeding": true },
       "source_url": "https://consumer.ftc.gov/articles/auto-repair-basics",
       "checked_on": "2026-12-07"
