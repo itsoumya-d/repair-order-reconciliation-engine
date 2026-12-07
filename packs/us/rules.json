@@ -1,0 +1,49 @@
+{
+  "country": "us",
+  "currency": "USD",
+  "checked_on": "2026-12-07",
+  "min_auto_approve_confidence": 0.95,
+  "require_oem_for_safety_critical": true,
+  "prohibited_crash_part_aliases": [
+    "Opt-OEM",
+    "Alt-OEM",
+    "OEM-Surplus",
+    "Like Kind Quality",
+    "Quality Replacement Part"
+  ],
+  "enforce_estimate_ceiling": true,
+  "include_sales_tax_on_estimate": false,
+  "rules": [
+    {
+      "id": "us-ca-bar-crash-part-labeling",
+      "what_it_decides": "New crash parts must be OEM or explicitly labeled non-OEM aftermarket/used; ambiguous OEM-like aliases cannot auto-approve",
+      "values": {
+        "prohibited_aliases": ["Opt-OEM", "Alt-OEM", "OEM-Surplus", "Like Kind Quality", "Quality Replacement Part"],
+        "allowed_part_types": ["new", "used", "rebuilt", "reconditioned", "non-OEM aftermarket", "OEM"]
+      },
+      "source_url": "https://www.bar.ca.gov/wir",
+      "checked_on": "2026-12-07"
+    },
+    {
+      "id": "us-ca-bar-additional-authorization",
+      "what_it_decides": "Total repair manifest cost cannot exceed original authorized estimate without customer approval",
+      "values": { "enforce_estimate_ceiling": true, "requires_revised_authorization": true },
+      "source_url": "https://www.bar.ca.gov/wir",
+      "checked_on": "2026-12-07"
+    },
+    {
+      "id": "us-ca-bar-estimate-tax-and-retention",
+      "what_it_decides": "Sales tax belongs on the final invoice (not initial estimate); transaction records retained at least 3 years",
+      "values": { "include_sales_tax_on_estimate": false, "min_record_retention_years": 3 },
+      "source_url": "https://www.bar.ca.gov/wir",
+      "checked_on": "2026-12-07"
+    },
+    {
+      "id": "us-ftc-part-classification",
+      "what_it_decides": "Written estimate discloses part condition classification and customer contact requirement before exceeding estimate",
+      "values": { "part_classifications": ["new", "remanufactured", "rebuilt", "reconditioned", "salvage"], "contact_before_exceeding": true },
+      "source_url": "https://consumer.ftc.gov/articles/auto-repair-basics",
+      "checked_on": "2026-12-07"
+    }
+  ]
+}

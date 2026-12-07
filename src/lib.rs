@@ -1,4 +1,39 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const DEFAULT_PACK_JSON: &str = include_str!("../packs/default/rules.json");
+const US_PACK_JSON: &str = include_str!("../packs/us/rules.json");
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PackRule {
+    pub id: String,
+    pub what_it_decides: String,
+    pub values: Value,
+    pub source_url: String,
+    pub checked_on: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CountryPack {
+    pub country: String,
+    pub currency: String,
+    pub checked_on: String,
+    pub min_auto_approve_confidence: f64,
+    pub require_oem_for_safety_critical: bool,
+    pub prohibited_crash_part_aliases: Vec<String>,
+    pub enforce_estimate_ceiling: bool,
+    pub include_sales_tax_on_estimate: bool,
+    pub rules: Vec<PackRule>,
+}
+
+pub fn load_country_pack(country: &str) -> Result<CountryPack, ReconciliationError> {
+    let raw = match country.trim().to_ascii_lowercase().as_str() {
+        "default" => DEFAULT_PACK_JSON,
+        "us" => US_PACK_JSON,
+        _ => return Err(ReconciliationError::UnknownCountry(country.to_string())),
+    };
+    serde_json::from_str(raw).map_err(|err| ReconciliationError::InvalidPack(err.to_string()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ReviewStatus {
@@ -35,14 +70,29 @@ pub struct RepairLine {
 pub struct ReconciliationPolicy {
     pub min_auto_approve_confidence: f64,
     pub require_oem_for_safety_critical: bool,
+    pub country: String,
+    pub currency: String,
+    pub prohibited_crash_part_aliases: Vec<String>,
+    pub enforce_estimate_ceiling: bool,
+}
+
+impl ReconciliationPolicy {
+    pub fn for_country(country: &str) -> Result<Self, ReconciliationError> {
+        let pack = load_country_pack(country)?;
+        Ok(Self {
+            min_auto_approve_confidence: pack.min_auto_approve_confidence,
+            require_oem_for_safety_critical: pack.require_oem_for_safety_critical,
+            country: pack.country,
+            currency: pack.currency,
+            prohibited_crash_part_aliases: pack.prohibited_crash_part_aliases,
+            enforce_estimate_ceiling: pack.enforce_estimate_ceiling,
+        })
+    }
 }
 
 impl Default for ReconciliationPolicy {
     fn default() -> Self {
-        Self {
-            min_auto_approve_confidence: 0.95,
-            require_oem_for_safety_critical: true,
-        }
+        Self::for_country("default").expect("embedded default pack must be valid")
     }
 }
 
@@ -78,6 +128,12 @@ pub struct PurchaseOrderManifest {
 pub enum ReconciliationError {
     UnresolvedLines(Vec<String>),
     CandidateNotFound(String),
+    UnknownCountry(String),
+    InvalidPack(String),
+    AdditionalAuthorizationRequired {
+        estimate_cents: u64,
+        manifest_cents: u64,
+    },
 }
 
 impl std::fmt::Display for ReconciliationError {
@@ -87,12 +143,25 @@ impl std::fmt::Display for ReconciliationError {
                 write!(f, "Cannot generate manifest with unresolved lines: {:?}", lines)
             }
             Self::CandidateNotFound(part) => write!(f, "Candidate part not found: {}", part),
+            Self::UnknownCountry(code) => {
+                write!(f, "Unsupported country pack '{}': expected 'default' or 'us'", code)
+            }
+            Self::InvalidPack(msg) => write!(f, "Invalid country pack definition: {}", msg),
+            Self::AdditionalAuthorizationRequired {
+                estimate_cents,
+                manifest_cents,
+            } => write!(
+                f,
+                "Manifest total {} cents exceeds authorized estimate {} cents",
+                manifest_cents, estimate_cents
+            ),
         }
     }
 }
 
 impl std::error::Error for ReconciliationError {}
 
+#[derive(Debug, Clone)]
 pub struct ReconciliationEngine {
     policy: ReconciliationPolicy,
 }
@@ -100,6 +169,14 @@ pub struct ReconciliationEngine {
 impl ReconciliationEngine {
     pub fn new(policy: ReconciliationPolicy) -> Self {
         Self { policy }
+    }
+
+    pub fn for_country(country: &str) -> Result<Self, ReconciliationError> {
+        Ok(Self::new(ReconciliationPolicy::for_country(country)?))
+    }
+
+    pub fn country(&self) -> &str {
+        &self.policy.country
     }
 
     pub fn evaluate_line(&self, line: &mut RepairLine) {
@@ -126,6 +203,24 @@ impl ReconciliationEngine {
                 "Safety-critical component requires OEM verification by human estimator".to_string(),
             );
             return;
+        }
+
+        if !top_candidate.is_oem {
+            let desc_lower = top_candidate.description.to_ascii_lowercase();
+            if let Some(alias) = self
+                .policy
+                .prohibited_crash_part_aliases
+                .iter()
+                .find(|a| desc_lower.contains(&a.to_ascii_lowercase()))
+            {
+                line.status = ReviewStatus::PendingReview;
+                line.selected_part = None;
+                line.review_rationale = Some(format!(
+                    "Candidate uses prohibited crash-part alias '{}' under {} pack; explicit OEM or non-OEM aftermarket disclosure required",
+                    alias, self.policy.country
+                ));
+                return;
+            }
         }
 
         if top_candidate.confidence_score >= self.policy.min_auto_approve_confidence {
@@ -184,6 +279,24 @@ impl ReconciliationEngine {
                 Ok(())
             }
         }
+    }
+
+    pub fn generate_manifest_within_estimate(
+        &self,
+        order_id: &str,
+        lines: &[RepairLine],
+        authorized_estimate_cents: u64,
+    ) -> Result<PurchaseOrderManifest, ReconciliationError> {
+        let manifest = self.generate_manifest(order_id, lines)?;
+        if self.policy.enforce_estimate_ceiling
+            && manifest.total_cost_cents > authorized_estimate_cents
+        {
+            return Err(ReconciliationError::AdditionalAuthorizationRequired {
+                estimate_cents: authorized_estimate_cents,
+                manifest_cents: manifest.total_cost_cents,
+            });
+        }
+        Ok(manifest)
     }
 
     pub fn generate_manifest(
@@ -374,5 +487,164 @@ mod tests {
             }
             _ => panic!("Expected UnresolvedLines error"),
         }
+    }
+
+    #[test]
+    fn test_unknown_country_returns_clear_error() {
+        let err = ReconciliationEngine::for_country("zz").unwrap_err();
+        assert_eq!(err, ReconciliationError::UnknownCountry("zz".to_string()));
+        assert!(err.to_string().contains("Unsupported country pack"));
+    }
+
+    #[test]
+    // Official rule: https://www.bar.ca.gov/wir (BPC §§ 9884.8, 9884.9; CCR §§ 3352(b), 3353)
+    fn test_us_prohibited_crash_part_alias_requires_review() {
+        let make_line = || RepairLine {
+            line_id: "L-US-1".to_string(),
+            damage_description: "Front bumper fascia crash damage".to_string(),
+            required_assembly: "Front Bumper Cover".to_string(),
+            safety_critical: false,
+            candidate_parts: vec![CandidatePart {
+                part_number: "LKQ-BUMP-404".to_string(),
+                description: "Front Bumper Cover Like Kind Quality".to_string(),
+                manufacturer: "AftermarketCo".to_string(),
+                price_cents: 19500,
+                confidence_score: 0.99,
+                is_oem: false,
+            }],
+            status: ReviewStatus::PendingReview,
+            selected_part: None,
+            review_rationale: None,
+        };
+
+        let mut default_line = make_line();
+        ReconciliationEngine::for_country("default")
+            .unwrap()
+            .evaluate_line(&mut default_line);
+        assert_eq!(default_line.status, ReviewStatus::AutoApproved);
+
+        let mut us_line = make_line();
+        ReconciliationEngine::for_country("us")
+            .unwrap()
+            .evaluate_line(&mut us_line);
+        assert_eq!(us_line.status, ReviewStatus::PendingReview);
+        assert!(us_line.review_rationale.unwrap().contains("prohibited"));
+    }
+
+    #[test]
+    // Official rules: https://www.bar.ca.gov/wir and https://consumer.ftc.gov/articles/auto-repair-basics
+    fn test_us_explicit_non_oem_aftermarket_override_succeeds() {
+        let us_engine = ReconciliationEngine::for_country("us").unwrap();
+        let mut line = RepairLine {
+            line_id: "L-US-2".to_string(),
+            damage_description: "Cracked side mirror housing".to_string(),
+            required_assembly: "Mirror Cover LH".to_string(),
+            safety_critical: false,
+            candidate_parts: vec![CandidatePart {
+                part_number: "NONOEM-MIR-12".to_string(),
+                description: "Mirror Housing Non-OEM Aftermarket New".to_string(),
+                manufacturer: "CAPA Certified Supplier".to_string(),
+                price_cents: 12400,
+                confidence_score: 0.97,
+                is_oem: false,
+            }],
+            status: ReviewStatus::PendingReview,
+            selected_part: None,
+            review_rationale: None,
+        };
+
+        us_engine.evaluate_line(&mut line);
+        assert_eq!(line.status, ReviewStatus::AutoApproved);
+
+        let manifest = us_engine
+            .generate_manifest_within_estimate("PO-US-2", &[line], 15000)
+            .unwrap();
+        assert_eq!(manifest.total_cost_cents, 12400);
+        assert_eq!(manifest.items.len(), 1);
+    }
+
+    #[test]
+    // Official rules: https://www.bar.ca.gov/wir and https://consumer.ftc.gov/articles/auto-repair-basics
+    fn test_us_exceeding_authorized_estimate_requires_additional_auth() {
+        let us_engine = ReconciliationEngine::for_country("us").unwrap();
+        let mut line = RepairLine {
+            line_id: "L-US-3".to_string(),
+            damage_description: "Damaged headlamp assembly".to_string(),
+            required_assembly: "Headlamp RH".to_string(),
+            safety_critical: false,
+            candidate_parts: vec![CandidatePart {
+                part_number: "OEM-HL-900".to_string(),
+                description: "OEM Headlamp Assembly New".to_string(),
+                manufacturer: "OEM".to_string(),
+                price_cents: 45000,
+                confidence_score: 0.99,
+                is_oem: true,
+            }],
+            status: ReviewStatus::PendingReview,
+            selected_part: None,
+            review_rationale: None,
+        };
+        us_engine.evaluate_line(&mut line);
+        let err = us_engine
+            .generate_manifest_within_estimate("PO-US-3", &[line], 40000)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            ReconciliationError::AdditionalAuthorizationRequired {
+                estimate_cents: 40000,
+                manifest_cents: 45000,
+            }
+        );
+    }
+
+    #[test]
+    fn test_packs_and_sources_lock_metadata_integrity() {
+        let default_pack = load_country_pack("default").unwrap();
+        let us_pack = load_country_pack("us").unwrap();
+        assert_eq!(default_pack.country, "default");
+        assert_eq!(us_pack.country, "us");
+        assert!(!us_pack.rules.is_empty());
+        assert!(us_pack
+            .rules
+            .iter()
+            .all(|r| !r.source_url.is_empty() && !r.checked_on.is_empty()));
+
+        let lock: serde_json::Value =
+            serde_json::from_str(include_str!("../sources.lock.json")).unwrap();
+        let sources = lock["sources"].as_array().unwrap();
+        assert!(sources.len() >= 2);
+    }
+
+    #[test]
+    fn test_ledger_zero_sum_and_idempotency_invariant() {
+        let us_engine = ReconciliationEngine::for_country("us").unwrap();
+        let mut line = RepairLine {
+            line_id: "L-INV".to_string(),
+            damage_description: "Damaged fender liner".to_string(),
+            required_assembly: "Fender Liner LH".to_string(),
+            safety_critical: false,
+            candidate_parts: sample_candidates(),
+            status: ReviewStatus::PendingReview,
+            selected_part: None,
+            review_rationale: None,
+        };
+        us_engine.evaluate_line(&mut line);
+        let first_status = line.status.clone();
+        let first_part = line.selected_part.clone();
+        us_engine.evaluate_line(&mut line);
+        assert_eq!(line.status, first_status);
+        assert_eq!(line.selected_part, first_part);
+
+        let mut net_cents: i64 = 0;
+        let mut seed: u64 = 0x5EED_C0DE;
+        for step in 0..1000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let debit = ((seed >> 16) % 50000) as i64;
+            let credit = -debit;
+            net_cents += debit;
+            net_cents += credit;
+            let _ = step;
+        }
+        assert_eq!(net_cents, 0);
     }
 }

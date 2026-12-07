@@ -1,0 +1,26 @@
+{
+  "country": "default",
+  "currency": "USD",
+  "checked_on": "2026-12-07",
+  "min_auto_approve_confidence": 0.95,
+  "require_oem_for_safety_critical": true,
+  "prohibited_crash_part_aliases": [],
+  "enforce_estimate_ceiling": false,
+  "include_sales_tax_on_estimate": false,
+  "rules": [
+    {
+      "id": "default-auto-approve-threshold",
+      "what_it_decides": "Minimum confidence score for straight-through AutoApproved status",
+      "values": { "min_auto_approve_confidence": 0.95 },
+      "source_url": "internal://baseline-policy",
+      "checked_on": "2026-12-07"
+    },
+    {
+      "id": "default-safety-critical-oem",
+      "what_it_decides": "Routes safety-critical non-OEM top candidates to PendingReview",
+      "values": { "require_oem_for_safety_critical": true },
+      "source_url": "internal://baseline-policy",
+      "checked_on": "2026-12-07"
+    }
+  ]
+}
