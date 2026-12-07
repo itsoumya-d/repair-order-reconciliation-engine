@@ -13,6 +13,7 @@
   ],
   "enforce_estimate_ceiling": true,
   "include_sales_tax_on_estimate": false,
+  "require_part_condition_disclosure": true,
   "rules": [
     {
       "id": "us-ca-bar-crash-part-labeling",
